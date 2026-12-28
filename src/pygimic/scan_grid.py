@@ -7,7 +7,17 @@ XYZ2NUM = {"X": 0, "Y": 1, "Z": 2}
 OUT_FILES = ("dia_scan.dat", "para_scan.dat", "total_scan.dat")
 
 def build_angle_list(step, max_angle, nsteps):
-    """Return a 1‑D array of scan angles (degrees)."""
+    """Return a 1‑D array of scan angles (degrees), from exactly two of
+    step, max_angle and nsteps."""
+    if step and max_angle and nsteps:
+        sys.stderr.write("ScanGrid: give exactly two of step / max_angle / nsteps, "
+                         "not all three.\n")
+        sys.exit(1)
+    if (step is not None and step <= 0) or (nsteps is not None and nsteps < 1) \
+            or (max_angle is not None and max_angle <= 0):
+        sys.stderr.write("ScanGrid: step, max_angle and nsteps must be positive.\n")
+        sys.exit(1)
+
     if step and nsteps:
         return np.linspace(0.0, step * (nsteps - 1), nsteps)
 
@@ -94,6 +104,9 @@ def grid_scan_dryrun(angles, args, inkeys, orig_grid_sec, init_euler, rot_axis_i
 
 def trapz_avg(xs, ys):
     """Averaging using simple trapezoidal rule."""
+    if len(xs) == 1:
+        # a single plane: nothing to average over
+        return ys[0]
     acc = sum(0.5 * (xs[i] - xs[i - 1]) * (ys[i] + ys[i - 1])
               for i in range(1, len(xs)))
     return acc / abs(xs[-1] - xs[0])
