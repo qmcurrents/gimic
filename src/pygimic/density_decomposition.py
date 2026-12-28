@@ -73,7 +73,8 @@ def read_MOL(fname):
 
         while n < len(lines):
             line = lines[n].split()
-            if line[-1].isdigit():
+            # a MOL file written by turbo2gimic.py has blank lines between the atoms
+            if line and line[-1].isdigit():
                 # Read number of contracted GTO per shell
                 nshell = list(map(int, line[3:]))
                 n += 1
@@ -561,7 +562,7 @@ if __name__ == "__main__":
             sys.exit(1)
     else:
         print("groups.yaml not found, using all occupied orbitals.")
-        groups = {f"{i+1}_{tm.irrep_list[i]}": [i+1] for i in tm.occ_mo_list}
+        groups = {f"{i+1}_{tm.irrep_list[i]}": np.array([i]) for i in tm.occ_mo_list}
 
     # 4. sanity-check
     sanity(tm, groups)
