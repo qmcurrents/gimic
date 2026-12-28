@@ -11,7 +11,10 @@ assert version_info.major == 2
 
 options = cli()
 
-f = [get_filter(rel_tolerance=1.0e-8, skip_below=1.0e-14)]
+# absolute tolerance: most of the matrix elements that vanish by symmetry
+# come out as rounding noise (1e-11 and below), which differs between
+# machines and has no meaningful relative error
+f = [get_filter(abs_tolerance=1.0e-8)]
 
 ierr = run(options,
            configure,
