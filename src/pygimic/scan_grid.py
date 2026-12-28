@@ -31,6 +31,53 @@ def build_angle_list(step, max_angle, nsteps):
     sys.exit(1)
 
 
+def rotation_matrix(euler):
+    """The matrix that Grid.rotation = [x, y, z] (degrees) applies to the
+    grid, as in subroutine rotate of grid.f90: Mx(x) My(y) Mz(z), that is,
+    the rotation about z acts first and the one about x last."""
+    x, y, z = np.radians(euler)
+    mz = np.array([[np.cos(z), np.sin(z), 0.0],
+                   [-np.sin(z), np.cos(z), 0.0],
+                   [0.0, 0.0, 1.0]])
+    my = np.array([[np.cos(y), 0.0, -np.sin(y)],
+                   [0.0, 1.0, 0.0],
+                   [np.sin(y), 0.0, np.cos(y)]])
+    mx = np.array([[1.0, 0.0, 0.0],
+                   [0.0, np.cos(x), np.sin(x)],
+                   [0.0, -np.sin(x), np.cos(x)]])
+    return mx @ my @ mz
+
+
+def euler_from_matrix(m):
+    """Angles [x, y, z] (degrees) with rotation_matrix([x, y, z]) = m."""
+    y = -np.arcsin(np.clip(m[0, 2], -1.0, 1.0))
+    if abs(abs(m[0, 2]) - 1.0) < 1e-12:
+        # y = +-90 degrees: only a combination of x and z is defined
+        z = 0.0
+        x = np.arctan2(-m[2, 1], m[1, 1])
+    else:
+        z = np.arctan2(m[0, 1], m[0, 0])
+        x = np.arctan2(m[1, 2], m[2, 2])
+    return np.degrees([x, y, z])
+
+
+def scan_euler(init_euler, rot_axis_idx, ang):
+    """Grid.rotation for the plane of the input turned by ang (degrees)
+    about the Cartesian axis rot_axis_idx (0, 1, 2 for X, Y, Z).
+
+    The rotation about the scan axis has to act after the rotation of the
+    input. Adding ang to one of the three angles does that only when no
+    rotation of the input acts after it (rotation_matrix: z first, x last),
+    so in the other cases the two rotations are multiplied."""
+    euler = np.array(init_euler, dtype=float)
+    if not np.any(euler[:rot_axis_idx]):
+        euler[rot_axis_idx] += ang
+        return euler
+    step = np.zeros(3)
+    step[rot_axis_idx] = ang
+    return euler_from_matrix(rotation_matrix(step) @ rotation_matrix(euler))
+
+
 def collect_groups(xdens_root, add_total, workdir):
     """Return the list of sub‑directories that really contain an XDENS file."""
     if add_total == 'True':
@@ -77,8 +124,7 @@ def grid_scan_dryrun(angles, args, inkeys, orig_grid_sec, init_euler, rot_axis_i
     grid_scan = []
     for j, ang in enumerate(angles):
         grid = copy.deepcopy(orig_grid_sec)
-        euler = init_euler.copy()
-        euler[rot_axis_idx] += ang
+        euler = scan_euler(init_euler, rot_axis_idx, ang)
         grid.setkw('rotation', [str(x) for x in euler])
 
         tmp_inkeys = copy.deepcopy(inkeys)
@@ -145,8 +191,7 @@ def process_group(group, angles, base_grid, init_euler, rot_axis_idx,
 
     for j, ang in enumerate(angles):
         grid = copy.deepcopy(base_grid)
-        eul  = init_euler.copy()
-        eul[rot_axis_idx] += ang
+        eul  = scan_euler(init_euler, rot_axis_idx, ang)
         grid.setkw('rotation', [str(x) for x in eul])
 
         tmp_kw = copy.deepcopy(inkeys_template)
