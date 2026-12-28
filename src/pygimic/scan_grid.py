@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
 
 import os, shutil, sys, numpy as np
-import copy, time
+import copy, re, time
 
 XYZ2NUM = {"X": 0, "Y": 1, "Z": 2}
 OUT_FILES = ("dia_scan.dat", "para_scan.dat", "total_scan.dat")
 
 def build_angle_list(step, max_angle, nsteps):
-    """Return a 1‑D array of scan angles (degrees)."""
+    """Return a 1‑D array of scan angles (degrees), from exactly two of
+    step, max_angle and nsteps."""
+    if step and max_angle and nsteps:
+        sys.stderr.write("ScanGrid: give exactly two of step / max_angle / nsteps, "
+                         "not all three.\n")
+        sys.exit(1)
+    if (step is not None and step <= 0) or (nsteps is not None and nsteps < 1) \
+            or (max_angle is not None and max_angle <= 0):
+        sys.stderr.write("ScanGrid: step, max_angle and nsteps must be positive.\n")
+        sys.exit(1)
+
     if step and nsteps:
         return np.linspace(0.0, step * (nsteps - 1), nsteps)
 
@@ -19,6 +29,53 @@ def build_angle_list(step, max_angle, nsteps):
 
     sys.stderr.write("Need at least two of: step / max_angle / nsteps.\n")
     sys.exit(1)
+
+
+def rotation_matrix(euler):
+    """The matrix that Grid.rotation = [x, y, z] (degrees) applies to the
+    grid, as in subroutine rotate of grid.f90: Mx(x) My(y) Mz(z), that is,
+    the rotation about z acts first and the one about x last."""
+    x, y, z = np.radians(euler)
+    mz = np.array([[np.cos(z), np.sin(z), 0.0],
+                   [-np.sin(z), np.cos(z), 0.0],
+                   [0.0, 0.0, 1.0]])
+    my = np.array([[np.cos(y), 0.0, -np.sin(y)],
+                   [0.0, 1.0, 0.0],
+                   [np.sin(y), 0.0, np.cos(y)]])
+    mx = np.array([[1.0, 0.0, 0.0],
+                   [0.0, np.cos(x), np.sin(x)],
+                   [0.0, -np.sin(x), np.cos(x)]])
+    return mx @ my @ mz
+
+
+def euler_from_matrix(m):
+    """Angles [x, y, z] (degrees) with rotation_matrix([x, y, z]) = m."""
+    y = -np.arcsin(np.clip(m[0, 2], -1.0, 1.0))
+    if abs(abs(m[0, 2]) - 1.0) < 1e-12:
+        # y = +-90 degrees: only a combination of x and z is defined
+        z = 0.0
+        x = np.arctan2(-m[2, 1], m[1, 1])
+    else:
+        z = np.arctan2(m[0, 1], m[0, 0])
+        x = np.arctan2(m[1, 2], m[2, 2])
+    return np.degrees([x, y, z])
+
+
+def scan_euler(init_euler, rot_axis_idx, ang):
+    """Grid.rotation for the plane of the input turned by ang (degrees)
+    about the Cartesian axis rot_axis_idx (0, 1, 2 for X, Y, Z).
+
+    The rotation about the scan axis has to act after the rotation of the
+    input. Adding ang to one of the three angles does that only when no
+    rotation of the input acts after it (rotation_matrix: z first, x last),
+    so in the other cases the two rotations are multiplied."""
+    euler = np.array(init_euler, dtype=float)
+    if not np.any(euler[:rot_axis_idx]):
+        euler[rot_axis_idx] += ang
+        return euler
+    step = np.zeros(3)
+    step[rot_axis_idx] = ang
+    return euler_from_matrix(rotation_matrix(step) @ rotation_matrix(euler))
 
 
 def collect_groups(xdens_root, add_total, workdir):
@@ -67,8 +124,7 @@ def grid_scan_dryrun(angles, args, inkeys, orig_grid_sec, init_euler, rot_axis_i
     grid_scan = []
     for j, ang in enumerate(angles):
         grid = copy.deepcopy(orig_grid_sec)
-        euler = init_euler.copy()
-        euler[rot_axis_idx] += ang
+        euler = scan_euler(init_euler, rot_axis_idx, ang)
         grid.setkw('rotation', [str(x) for x in euler])
 
         tmp_inkeys = copy.deepcopy(inkeys)
@@ -94,9 +150,22 @@ def grid_scan_dryrun(angles, args, inkeys, orig_grid_sec, init_euler, rot_axis_i
 
 def trapz_avg(xs, ys):
     """Averaging using simple trapezoidal rule."""
+    if len(xs) == 1:
+        # a single plane: nothing to average over
+        return ys[0]
     acc = sum(0.5 * (xs[i] - xs[i - 1]) * (ys[i] + ys[i - 1])
               for i in range(1, len(xs)))
     return acc / abs(xs[-1] - xs[0])
+
+
+# a number of the fixed-width output of the integration: neighbouring
+# fields run together when a value needs the full width (e.g. -123.456789)
+_NUMBER = re.compile(r"[-+]?\d+\.\d+")
+
+
+def _last_number(line):
+    """The last number of a line of the integration output (nA/T)."""
+    return float(_NUMBER.findall(line)[-1])
 
 
 def parse_currents(out_text):
@@ -104,9 +173,9 @@ def parse_currents(out_text):
     lines = out_text.splitlines()
     for idx, ln in enumerate(lines):
         if "Induced current (au)" in ln:
-            dia   = float(lines[idx + 1].split()[4])
-            para  = float(lines[idx + 2].split()[4])
-            total = float(lines[idx + 4].split()[4])
+            dia   = _last_number(lines[idx + 1])
+            para  = _last_number(lines[idx + 2])
+            total = _last_number(lines[idx + 4])
             return dia, para, total, lines[:idx]
     sys.stderr.write("Failed to parse GIMIC output\n")
     sys.exit(1)
@@ -122,8 +191,7 @@ def process_group(group, angles, base_grid, init_euler, rot_axis_idx,
 
     for j, ang in enumerate(angles):
         grid = copy.deepcopy(base_grid)
-        eul  = init_euler.copy()
-        eul[rot_axis_idx] += ang
+        eul  = scan_euler(init_euler, rot_axis_idx, ang)
         grid.setkw('rotation', [str(x) for x in eul])
 
         tmp_kw = copy.deepcopy(inkeys_template)
