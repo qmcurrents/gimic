@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-from math import factorial, sqrt, comb
 from datetime import datetime
 import numpy as np
 import contextlib
 import warnings
 import shutil
 import copy
-import math
 import time
 import sys
 import os
 import re
 
-BOHR2ANGST = 0.52917726
 OCC_TOL = 1e-4
 
 DD_BANNER = (
@@ -27,360 +24,32 @@ DD_BANNER = (
 )
 
 cart_nbf_per_l = {'s': 1, 'p': 3, 'd': 6, 'f': 10, 'g': 15, 'h': 21}
-spher_nbf_per_l = {'s': 1, 'p': 3, 'd': 5, 'f': 7, 'g': 9, 'h': 11}
-l_value = {'s': 0, 'p': 1, 'd': 2, 'f': 3, 'g': 4, 'h': 5}
 l_label = {0: 's', 1: 'p', 2: 'd', 3: 'f', 4: 'g', 5: 'h'}
-"""
-Order of Cartesian GTO in XDENS file
-"""
-cartesian_orders = {
-    's': [(0, 0, 0)],
-    'p': [(1, 0, 0), (0, 1, 0), (0, 0, 1)],
-    'd': [(2, 0, 0), (0, 2, 0), (0, 0, 2),
-          (1, 1, 0), (1, 0, 1), (0, 1, 1)],
-    'f': [(3, 0, 0), (0, 3, 0), (0, 0, 3),
-          (1, 2, 0), (2, 1, 0), (2, 0, 1),
-          (1, 0, 2), (0, 1, 2), (0, 2, 1), (1, 1, 1)],
-    'g': [(4, 0, 0), (0, 4, 0), (0, 0, 4),
-          (3, 1, 0), (3, 0, 1), (1, 3, 0),
-          (0, 3, 1), (1, 0, 3), (0, 1, 3),
-          (2, 2, 0), (2, 0, 2), (0, 2, 2),
-          (2, 1, 1), (1, 2, 1), (1, 1, 2)],
-    # CHECK h
-    'h': [(5, 0, 0), (0, 5, 0), (0, 0, 5),
-          (4, 1, 0), (4, 0, 1), (1, 4, 0),
-          (0, 4, 1), (1, 0, 4), (0, 1, 4),
-          (3, 1, 1), (1, 3, 1), (1, 1, 3),
-          (3, 2, 0), (3, 0, 2), (2, 3, 0),
-          (0, 3, 2), (2, 0, 3), (0, 2, 3),
-          (2, 2, 1), (2, 1, 2), (1, 2, 2)]}
-
-spherical_orders = {'s': [0],
-                    'p': [1, -1, 0],
-                    'd': [2, 1, -1, -2, 0],
-                    'f': [-3, -2, -1, 0, 1, 2, 3],
-                    'g': [-4, -3, -2, -1, 0, 1, 2, 3, 4],
-                    'h': [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]}
 
 
-def factorial2(n):
-    if n == -1 or n == 0:
-        return 1
-    if n < -1:
-        raise ValueError("not defined for n < -1")
-
-    result = 1
-    while n > 1:
-        result *= n
-        n -= 2
-    return result
-
-
-class ContractedGTO:
-    def __init__(self, exponents, coeffs, l_val):
-        """
-        Contraction coefficients will be multiplied by CGTO normalization.
-        Parameters:
-            exponents (list of float): List of exponents for the primitives.
-            coeffs (list of float): List of contraction coefficients.
-            l_val (str): "s", "p", ...
-        """
-        self.exponents = np.array(exponents, dtype='float')
-        self.coeffs = np.array(coeffs, dtype='float')
-        self.cart_numbers = cartesian_orders[l_val]
-        self.norm_primitives = self.primitive_norm()
-        self.norm_cgto = self.cgto_norm()
-        self.coeffs *= self.norm_cgto[tuple(self.cart_numbers[0])]
-
-    def primitive_norm(self):
-        """
-        N_{lmn}(a) = (2a/π)^(3/4) * sqrt((4a)^(l+m+n) / \\Prod_{k in order} ((2k-1)!!))
-        """
-        norm_list = {}
-        prefactor = (2 * self.exponents / math.pi) ** 0.75
-        for cn in self.cart_numbers:
-            tot_exp = sum(cn)
-            power_term = np.power(4 * self.exponents, tot_exp)
-            denom = np.prod([factorial2(2 * k - 1) if k > 0 else 1 for k in cn])
-            norm_list[tuple(cn)] = prefactor * np.sqrt(power_term / denom)
-        return norm_list
-
-    def cgto_norm(self):
-        """
-        Calculates the normalization coefficient for the contracted GTO for each
-        Cartesian combination specified in self.cart_numbers.
-        Returns a dictionary where the key is a tuple of angular orders and the value
-        is the normalization coefficient.
-        """
-        norm_dict = {}
-        for cn in self.cart_numbers:
-            S = 0.0
-            N_prim = self.primitive_norm()[tuple(cn)]
-            n = len(self.exponents)
-            for i in range(n):
-                for j in range(n):
-                    gamma_ij = self.exponents[i] + self.exponents[j]
-                    n_x, n_y, n_z = cn
-                    s_x = math.sqrt(math.pi) * (factorial2(2 * n_x - 1) if n_x > 0 else 1) / (
-                            2 ** n_x * gamma_ij ** ((2 * n_x + 1) / 2))
-                    s_y = math.sqrt(math.pi) * (factorial2(2 * n_y - 1) if n_y > 0 else 1) / (
-                            2 ** n_y * gamma_ij ** ((2 * n_y + 1) / 2))
-                    s_z = math.sqrt(math.pi) * (factorial2(2 * n_z - 1) if n_z > 0 else 1) / (
-                            2 ** n_z * gamma_ij ** ((2 * n_z + 1) / 2))
-                    s_tot = s_x * s_y * s_z
-                    S += self.coeffs[i] * self.coeffs[j] * N_prim[i] * N_prim[j] * s_tot
-            norm_dict[tuple(cn)] = 1.0 / np.sqrt(S)
-        return norm_dict
-
-
-class Shell:
+def sort_shells_by_l(nshells_per_atom):
     """
-    List of contracted Gaussian functions with the same l for an atom.
+    Order of the Cartesian basis functions sorted first by l, then by atom.
 
     Parameters:
-      l (str): The orbital type ('s', 'p', 'd', etc.).
-      primitives (list of ContractedGTO): List of primitive GTOs that form the contracted function.
+        nshells_per_atom (list of list of int): for every atom, the number of
+            contracted functions of each l (s, p, d, ...), as read_MOL returns it.
     """
-
-    def __init__(self, l, contracted_primitives):
-        self.l = l.lower()
-        self.contracted_primitives = contracted_primitives
-
-
-class Atom:
-    def __init__(self, element, number, xyz, basis):
-        """
-        Parameters:
-          element (str): Atomic symbol.
-          xyz (list or np.array): Cartesian coordinates.
-          number (int): Sequential atom number.
-          basis (list of Shell): List of shells associated with the atom.
-        """
-        self.element = element
-        self.position = np.array(xyz, dtype=float)
-        self.number = number
-        self.basis = basis
-        self.cart_nbf = sum([cart_nbf_per_l[s.l] * len(s.contracted_primitives) for s in basis])
-        self.spher_nbf = sum([spher_nbf_per_l[s.l] * len(s.contracted_primitives) for s in basis])
-
-    def __repr__(self):
-        return f"Atom({self.element}, {self.position}, {self.cart_nbf})"
-
-    def distance(self, other_atom):
-        return np.linalg.norm(self.position - other_atom.position)
-
-
-class Calculator:
-    def __init__(self, atoms):
-        """
-        Parameters:
-            atoms (list of Atom): List of atoms in the molecule.
-        """
-        self.atoms = atoms
-        self.basis = self.build_basis()
-        self.Ncao = sum([a.cart_nbf for a in atoms])
-        self.Nsao = sum([a.spher_nbf for a in atoms])
-
-        # self.max_l = max(l_value[cg[1]] for cg in self.basis)
-        # self.cao2sao_blocks = self.calculate_sao2cao_blocks()
-        # self.sao2cao_blocks = { m: np.linalg.pinv(v) for m, v in self.cao2sao_blocks.items() }
-        # self.c2s = self.cartesian_to_spherical_matrix()
-        self.cache = {}
-
-    def sort_shells_by_l(self):
-        """ Sort shells first by l, then by atom"""
-        shell_per_atom = np.array([cart_nbf_per_l[s.l]
-                                   for a in self.atoms
-                                   for s in a.basis
-                                   for cg in s.contracted_primitives
-                                   for _ in range(cart_nbf_per_l[s.l])])
-        atom_per_shell = np.array([a.number
-                                   for a in self.atoms
-                                   for s in a.basis
-                                   for cg in s.contracted_primitives
-                                   for _ in range(cart_nbf_per_l[s.l])])
-        idces1 = np.argsort(atom_per_shell, kind="mergesort")
-        shell_per_atom = shell_per_atom[idces1]
-        idces2 = np.argsort(shell_per_atom, kind="mergesort")
-        final_idx = idces1[idces2]
-        return final_idx
-
-    def sort_shells_by_atom(self):
-        """ Sort shells first by atoms, then by l"""
-        shell_per_atom = np.array([cart_nbf_per_l[s.l] for a in atom_list for s in a.basis])
-        atom_per_shell = np.array([a.number for a in atom_list for s in a.basis])
-        idces1 = np.argsort(shell_per_atom, kind="mergesort")
-        atom_per_shell = atom_per_shell[idces1]
-        idces2 = np.argsort(atom_per_shell, kind="mergesort")
-        final_idx = idces1[idces2]
-        return final_idx
-
-    def build_basis(self):
-        """
-        Extracts all basis functions from the atoms.
-        For each shell, the Cartesian components are expanded.
-
-        Returns:
-            list of tuples: (center, l, ContractedGTO, order)
-        """
-        basis_functions = []
-        for atom in self.atoms:
-            for shell in atom.basis:
-                orders = cartesian_orders[shell.l]
-                for gto in shell.contracted_primitives:
-                    for order in orders:
-                        basis_functions.append((atom.position, shell.l, gto, order))
-        return basis_functions
-
-    def calculate_sao2cao_blocks(self):
-        def N_S_lm(l, m):
-            """
-            (9.1.10)
-            """
-            res = sqrt(2 * factorial(l + abs(m)) * factorial(l - abs(m))) / (factorial(l) * 2 ** abs(m))
-            if m == 0:
-                res /= sqrt(2)
-            return res
-
-        def C_lm_tuv(l, m, t, u, v, vm):
-            """
-            (9.1.11)
-            """
-            res = (-1) ** (t + v - vm)
-            res *= 0.25 ** t
-            res *= comb(l, t) * comb(l - t, abs(m) + t) * comb(t, u) * comb(abs(m), int(2 * v))
-
-            return res
-
-        blocks = {}
-        for l_int in range(self.max_l + 1):
-            l_str = l_label[l_int]
-            n_spher = spher_nbf_per_l[l_str]
-            n_cart = cart_nbf_per_l[l_str]
-            T_block = np.zeros((n_spher, n_cart))
-            for ii, m in enumerate(spherical_orders[l_str]):
-                N = N_S_lm(l_int, m)
-                vm = 0 if m >= 0 else 0.5
-                max_t = math.floor((l_int - abs(m)) / 2)
-                max_v = math.floor(abs(m) / 2 - vm) + vm
-                for t in range(max_t + 1):
-                    for u in range(t + 1):
-                        v_range = np.arange(vm, max_v, 1)
-                        if v_range.size == 0 or not np.isclose(v_range[-1], max_v):
-                            v_range = np.append(v_range, max_v)
-                        for v in v_range:
-                            i = 2 * t + abs(m) - 2 * (u + v)
-                            j = 2 * (u + v)
-                            k = l_int - 2 * t - abs(m)
-                            j = cartesian_orders[l_str].index((i, j, k))
-                            T_block[ii, j] += N * C_lm_tuv(l_int, m, t, u, v, vm)
-            if not np.allclose(T_block.T @ T_block, np.eye(n_cart), atol=1e-8):
-                print(f"Warning: T_block for l={l_str} is not orthogonal!")
-            blocks[l_str] = T_block
-        return blocks
-
-    def cartesian_to_spherical_matrix(self):
-        """
-        Collects the full block-diagonal transformation matrix for all atoms.
-        For each atom and its shells the corresponding block from self.sao2cao_blocks is taken.
-        """
-        cao2sao = np.zeros((self.Nsao, self.Ncao))
-        cart_index = 0
-        spher_index = 0
-        for atom in self.atoms:
-            for shell in atom.basis:
-                l = shell.l.lower()
-                n_cart = len(cartesian_orders[l])
-                n_spher = spher_nbf_per_l[l]
-                T_block = self.cao2sao_blocks[l]
-                for _ in range(len(shell.contracted_primitives)):
-                    cao2sao[spher_index:spher_index + n_spher, cart_index:cart_index + n_cart] = T_block
-                    cart_index += n_cart
-                    spher_index += n_spher
-        return cao2sao
-
-    def os_overlap_1d(self, i, j, a, b, A_coord, B_coord):
-        """
-        Calculates the one-dimensional overlap between primitive Gaussians
-        with exponents a and b and angular momentum quantum numbers i and j
-        aaccording to the Obara-Saika recurrence relations (9.3.8)-(9.3.9):
-
-          Base case:
-            S(0,0) = sqrt(pi/(a+b)) * exp[- (a*b/(a+b)) * (A_coord - B_coord)^2 ]
-
-          For i = 0, j >= 1:
-            S(0,j) = (P - B_coord)*S(0,j-1) + ((j-1)/(2*(a+b)))*S(0,j-2)
-
-          For j = 0, i >= 1:
-            S(i,0) = (P - A_coord)*S(i-1,0) + ((i-1)/(2*(a+b)))*S(i-2,0)
-
-          For i >= 1, j >= 1:
-            S(i,j) = (P - A_coord)*S(i-1,j) + (1/(2*(a+b)))*[ (i-1)*S(i-2,j) + j*S(i-1,j-1) ]
-
-        where:
-          p = a + b,
-          P = (a*A_coord + b*B_coord)/p.
-
-        The result is cached.
-        """
-        if i < 0 or j < 0:
-            return 0.0
-        p = a + b
-        P = (a * A_coord + b * B_coord) / p
-        R_AB = A_coord - B_coord
-        key = (i, j, a, b, A_coord, B_coord)
-        if key in self.cache:
-            return self.cache[key]
-
-        if i == 0 and j == 0:
-            result = math.sqrt(math.pi / p) * math.exp(- (a * b / p) * (R_AB ** 2))
-        elif i == 0:
-            # For i = 0, j >= 1:
-            if j == 1:
-                result = (P - B_coord) * self.os_overlap_1d(0, 0, a, b, A_coord, B_coord)
-            else:
-                result = (P - B_coord) * self.os_overlap_1d(0, j - 1, a, b, A_coord, B_coord) \
-                         + ((j - 1) / (2 * p)) * self.os_overlap_1d(0, j - 2, a, b, A_coord, B_coord)
-        elif j == 0:
-            # For j = 0, i >= 1:
-            if i == 1:
-                result = (P - A_coord) * self.os_overlap_1d(0, 0, a, b, A_coord, B_coord)
-            else:
-                result = (P - A_coord) * self.os_overlap_1d(i - 1, 0, a, b, A_coord, B_coord) \
-                         + ((i - 1) / (2 * p)) * self.os_overlap_1d(i - 2, 0, a, b, A_coord, B_coord)
-        else:
-            # For i >= 1 and j >= 1, use the recurrence relation (9.3.8):
-            result = (P - A_coord) * self.os_overlap_1d(i - 1, j, a, b, A_coord, B_coord) \
-                     + (1 / (2 * p)) * ((i - 1) * self.os_overlap_1d(i - 2, j, a, b, A_coord, B_coord) +
-                                        j * self.os_overlap_1d(i - 1, j - 1, a, b, A_coord, B_coord))
-        self.cache[key] = result
-        return result
-
-    def compute_overlap_matrix(self):
-        """
-        Computes the complete overlap matrix for the entire molecule.
-        Returns:
-            np.array: A square numpy overlap matrix of size Ncao x Ncao.
-        """
-        overlap_matrix = np.zeros((self.Ncao, self.Ncao))
-        for i in range(self.Ncao):
-            center_i, l_i, gto_i, order_i = self.basis[i]
-            norm_coeffs_i = gto_i.coeffs
-            prim_norm_i = gto_i.norm_primitives[order_i]
-            for j in range(i, self.Ncao):
-                center_j, l_j, gto_j, order_j = self.basis[j]
-                norm_coeffs_j = gto_j.coeffs
-                prim_norm_j = gto_j.norm_primitives[order_j]
-                Sij = 0.0
-                for a, ca, Npi in zip(gto_i.exponents, norm_coeffs_i, prim_norm_i):
-                    for b, cb, Npj in zip(gto_j.exponents, norm_coeffs_j, prim_norm_j):
-                        Sx = self.os_overlap_1d(order_i[0], order_j[0], a, b, center_i[0], center_j[0])
-                        Sy = self.os_overlap_1d(order_i[1], order_j[1], a, b, center_i[1], center_j[1])
-                        Sz = self.os_overlap_1d(order_i[2], order_j[2], a, b, center_i[2], center_j[2])
-                        Sij += ca * cb * Npi * Npj * (Sx * Sy * Sz)
-                overlap_matrix[i, j] = Sij
-                overlap_matrix[j, i] = Sij
-        return overlap_matrix
+    shell_per_atom = np.array([cart_nbf_per_l[l_label[l]]
+                               for nshell in nshells_per_atom
+                               for l, n_contracted in enumerate(nshell)
+                               for _ in range(n_contracted)
+                               for _ in range(cart_nbf_per_l[l_label[l]])])
+    atom_per_shell = np.array([number
+                               for number, nshell in enumerate(nshells_per_atom, start=1)
+                               for l, n_contracted in enumerate(nshell)
+                               for _ in range(n_contracted)
+                               for _ in range(cart_nbf_per_l[l_label[l]])])
+    idces1 = np.argsort(atom_per_shell, kind="mergesort")
+    shell_per_atom = shell_per_atom[idces1]
+    idces2 = np.argsort(shell_per_atom, kind="mergesort")
+    final_idx = idces1[idces2]
+    return final_idx
 
 
 def index_str(str, word, number=0):
@@ -391,11 +60,10 @@ def index_str(str, word, number=0):
 
 def read_MOL(fname):
     """
-    Reads MOL file and returns a list of Atom objects.
+    Reads MOL file and returns, for every atom, the number of contracted
+    functions of each l (s, p, d, ...).
     """
     atom_list = []
-    Nelec = 0
-    atom_number = 1
     n = 0
 
     try:
@@ -405,28 +73,20 @@ def read_MOL(fname):
         while n < len(lines):
             line = lines[n].split()
             if line[-1].isdigit():
-                Nelec += float(line[0])
                 # Read number of contracted GTO per shell
                 nshell = list(map(int, line[3:]))
                 n += 1
 
-                atom_label, dublicat_number = lines[n][:2].strip(), int(lines[n][3:5])
+                dublicat_number = int(lines[n][3:5])
                 if dublicat_number != 1:
                     print(f"dublicat_number != 1 n: {n}")
-                atom_coord = np.array(lines[n].split()[-3:], dtype=float)
                 n += 1
-                shell_list = []
-                for l, o in enumerate(nshell):
-                    shell_temp = []
+                for o in nshell:
                     for _ in range(o):
                         ngauss = int(lines[n].split()[0])
-                        exp_temp, coef_temp = zip(*[lines[n + i].split()[:2] for i in range(1, ngauss + 1)])
-                        shell_temp.append(ContractedGTO(np.array(exp_temp), np.array(coef_temp), l_label[l]))
                         n += ngauss + 1
-                    shell_list.append(Shell(l_label[l], shell_temp))
 
-                atom_list.append(Atom(atom_label, atom_number, atom_coord, shell_list))
-                atom_number += 1
+                atom_list.append(nshell)
             else:
                 n += 1
     except FileNotFoundError:
@@ -797,12 +457,9 @@ def run(dd_sect, args, inkeys):
     # 2. Read Turbomole files
     tm = Turbomole(workdir, aomix, xdens)
     atom_list = read_MOL(mol)
-    mol_integrator = Calculator(atom_list)
-    if getattr(tm, 'S', None) is None:
-        tm.S = mol_integrator.compute_overlap_matrix()
 
     # 3. Form matrix to make reorder
-    l_order = mol_integrator.sort_shells_by_l()
+    l_order = sort_shells_by_l(atom_list)
     tmat = np.eye(tm.n_cao)[l_order, :]
 
     tm.densities = np.array([tm.C.T @ tm.S @ (tmat.T @ D @ tmat) @ tm.S @ tm.C
@@ -842,12 +499,9 @@ if __name__ == "__main__":
     # 1. read Turbomole data
     tm = Turbomole(workdir, aomix_fname)
     atoms = read_MOL('MOL')
-    integ = Calculator(atoms)
-    if getattr(tm, "S", None) is None:
-        tm.S = integ.compute_overlap_matrix()
 
     # 2. Build transformation
-    l_order = integ.sort_shells_by_l()
+    l_order = sort_shells_by_l(atoms)
     tmat = np.eye(tm.n_cao)[l_order, :]
     tm.densities = np.array([tm.C.T @ tm.S @ (tmat.T @ D @ tmat) @ tm.S @ tm.C
                              for D in tm.densities])
