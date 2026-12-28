@@ -187,19 +187,52 @@ To start calculation in addition to **XDENS** and **MOL**, file with MO coeffici
 by tool **tm2aomix** from Turbomole package.
 
 cdens_calc=``on`` / ``off``
-    When ``on``, a *cdens* run is launched inside each ``XDENSes/<group>/`` directory.                                     |
+    When ``on``, a *cdens* run is launched inside each ``XDENSes/<group>/`` directory.
 
 mofile="aomix.in"
     Path to the file containing MO coefficients in Cartesian AO basis produced by ``tm2aomix``.
 
 groups=$groups
        pi=[17, 20-21] # Grouped density pi orbitals of benzene
-       sigma=[7-16, 18, 19]
-       core=[1-6]
+       sigma=[1-16, 18, 19] # sigma orbitals, core orbitals included
        $end
 
+The decomposition is defined for closed-shell Hartree--Fock and Kohn--Sham
+densities with s, p, d, f and g basis functions. The run stops with a message
+for ``openshell=true``, for basis functions beyond g, and when **XDENS** is not
+the density of doubly occupied orbitals of the ``mofile`` (for example a
+correlated density, or files from two different calculations).
+
+**Which groups have a strength that does not depend on the integration plane.**
+The current density of a single orbital, or of a group of orbitals, is in
+general not divergence free, so its strength depends on where the integration
+plane is placed. The magnetic field mixes the occupied orbitals with each
+other, and in the decomposition every pair of occupied orbitals shares its
+mixing term equally. The current of a group is free of sources from this term
+only if the group is *closed*: no orbital of the group is mixed by the field
+with an occupied orbital outside the group. Which orbitals mix follows from
+symmetry: an orbital of irreducible representation :math:`\Gamma` mixes with
+the occupied orbitals of :math:`\Gamma \otimes \Gamma(R)`, where
+:math:`\Gamma(R)` is the representation of the rotation about the field
+direction.
+
+* In a planar molecule in a perpendicular field the set of all sigma orbitals
+  and the set of all pi orbitals are closed.
+* Core and valence orbitals of the same symmetry are not closed. For benzene
+  (B3LYP/def2-TZVP) the strength of the six core orbitals alone is between 7.5
+  and 0.1 nA/T for integration planes rotated by 0 to 30 degrees about the
+  ring axis, and the valence sigma orbitals show the opposite change. Keep the
+  core orbitals in the sigma group, as in the example above.
+* A single orbital is in general not closed, even when it is the only occupied
+  orbital of its irreducible representation, and neither is one member of a
+  degenerate pair.
+
+For groups that are not closed the strength has to be averaged over the
+position of the plane with ``calc=scangrid``, and the average depends on the
+rotation axis and on the range of angles.
+
 ScanGrid section
-~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~
 
 If the **ScanGrid** section is in the input file and ``calc=scangrid`` is specified at the top, GIMIC will perform a
 series of calculations at different integration plane positions, defined by specific keywords.
@@ -213,9 +246,16 @@ on the total (non-decomposed) densities via ``add_total_to_scan``.
 After the scan, average values per group are printed to stdout, and *_scan.dat files are generated containing current
 dependencies (dia, para, total).
 
-Because the contribution of orbitals to the magnetically induced ring current depends on the orientation of the
-integration plane, spatial averaging via rotation is essential. Thus, ``ScanGrid`` calculations combined with density
-decomposition are required for properly evaluating orbital contributions to MIRC strength.
+Because the contribution of orbitals to the magnetically induced ring current in general depends on the orientation
+of the integration plane (see the previous section for the groups for which it does not), spatial averaging via
+rotation is needed. Thus, ``ScanGrid`` calculations combined with density decomposition are required for evaluating
+orbital contributions to the MIRC strength of such groups.
+
+The scan turns the integration plane of the ``Grid`` section about the Cartesian axis ``rotation_axis`` through
+``rotation_origin``, starting from the plane as it is defined there, including a ``rotation`` given in the ``Grid``
+section. The angles run from 0 in steps of ``step``; with ``step`` and ``max_angle`` the last angle is the largest
+multiple of ``step`` that does not exceed ``max_angle``. Giving all three of ``max_angle``, ``step`` and ``nsteps``
+is an error.
 
 max_angle
     Maximal angle of rotation in degrees.
