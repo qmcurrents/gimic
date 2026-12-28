@@ -37,6 +37,7 @@ gimic_test(benzene/skip-jmod-integration)
 gimic_test(benzene/magnetizability)
 gimic_test(benzene/density-decomposition)
 gimic_test(benzene/scan-rotation)
+gimic_test(h2o/density-decomposition-g)
 
 
 option(ENABLE_VALGRIND_TESTS "Enable Valgrind tests" OFF)

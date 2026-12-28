@@ -184,7 +184,8 @@ The **DensityDecomposition** block defines the decomposition of the total densit
 into user-defined groups of molecular orbitals and optionally performs the *cdens* calculation for each partial density.
 The decomposed density matrices are located in the XDENSes folder in the corresponding subfolders.
 To start calculation in addition to **XDENS** and **MOL**, file with MO coefficients in Cartesian AO basis produced
-by tool **tm2aomix** from Turbomole package.
+by tool **tm2aomix** from Turbomole package (``t2aomix`` in Turbomole 8; it asks two questions, which a batch job
+can answer with empty lines: ``printf "\n\n\n" | t2aomix``).
 
 cdens_calc=``on`` / ``off``
     When ``on``, a *cdens* run is launched inside each ``XDENSes/<group>/`` directory.
@@ -198,7 +199,9 @@ groups=$groups
        $end
 
 The decomposition is defined for closed-shell Hartree--Fock and Kohn--Sham
-densities with s, p, d, f and g basis functions. The run stops with a message
+densities with s, p, d, f and g basis functions. Turbomole's AOMix export does
+not write functions beyond g (it reports an error and leaves no file), so
+basis sets with h functions cannot be used. The run stops with a message
 for ``openshell=true``, for basis functions beyond g, and when **XDENS** is not
 the density of doubly occupied orbitals of the ``mofile`` (for example a
 correlated density, or files from two different calculations).
