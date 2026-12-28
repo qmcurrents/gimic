@@ -11,6 +11,7 @@ import os
 import re
 
 OCC_TOL = 1e-4
+VV_TOL = 1e-6
 
 DD_BANNER = (
     "\n"
@@ -151,6 +152,13 @@ class Turbomole:
             self.irrep_list = irrep_list
             self.energy_list = energy_list
             R = np.eye(self.n_cao)
+
+            # R is written out for s, p, d, f and g functions only
+            unknown = sorted({m for m in mo_names if m[:1] not in "spdfg"})
+            if unknown:
+                sys.stderr.write("DensityDecomposition: basis functions beyond g are not supported "
+                                 f"(labels in {self.aomix_fname}: {', '.join(unknown[:5])}).\n")
+                sys.exit(1)
 
             # R - renormalization matrix to connect C and S with densities from XDENS
             for i, m in enumerate(mo_names):
@@ -349,6 +357,30 @@ def sanity(tm, groups):
     if not np.isclose(np.trace(norm), tm.n_sao, atol=1e-8):
         print("       Tr(C.T S C) differs from n_sao by >1e-8 ")
 
+    # The decomposition assumes a closed-shell density of doubly occupied
+    # orbitals: unperturbed density diagonal in the orbitals of the mofile,
+    # perturbed densities without a virtual-virtual block. Anything else
+    # (orbitals of a different calculation, a correlated or open-shell
+    # density, a wrong normalisation of the basis functions) would give
+    # contributions that look reasonable and do not add up to the total.
+    d0 = tm.densities[0]
+    off_diagonal = np.abs(d0 - np.diag(np.diag(d0))).max()
+    if off_diagonal > OCC_TOL:
+        sys.stderr.write(" The unperturbed density of XDENS is not diagonal in the orbitals of the "
+                         f"mofile (largest off-diagonal element {off_diagonal:.2e}). XDENS and the "
+                         "mofile must come from the same closed-shell SCF calculation.\n")
+        sys.exit(1)
+    virt = np.setdiff1d(np.arange(tm.n_sao), tm.occ_mo_list)
+    if virt.size > 0:
+        vv = max(np.abs(d[np.ix_(virt, virt)]).max() for d in tm.densities[1:])
+        scale = max(np.abs(d).max() for d in tm.densities[1:])
+        if vv > VV_TOL * max(scale, 1.0):
+            sys.stderr.write(" The perturbed densities of XDENS have a block between unoccupied "
+                             f"orbitals (largest element {vv:.2e}), which an SCF density of doubly "
+                             "occupied orbitals does not have. Orbital contributions are defined "
+                             "for closed-shell Hartree-Fock and Kohn-Sham densities only.\n")
+            sys.exit(1)
+
     # Check if virtual orbitals are occupied by user input
     fail_flag = False
     for gdir, v in groups.items():
@@ -453,6 +485,11 @@ def run(dd_sect, args, inkeys):
         print(f" cdens calculations enabled for each group.", flush=True)
     else:
         print(f" cdens calculations for each group disabled.", flush=True)
+
+    if str(inkeys.getkw('openshell')[0]).lower() in ('1', 'yes', 'true', 'on'):
+        sys.stderr.write("DensityDecomposition: open-shell densities (openshell=true) are not "
+                         "supported.\n")
+        sys.exit(1)
 
     # 2. Read Turbomole files
     tm = Turbomole(workdir, aomix, xdens)
