@@ -28,6 +28,7 @@ jobs:
 
     - name: Build
       run: |
+        sudo apt-get update
         sudo apt-get install --yes valgrind
         ./setup --cmake-options="-DENABLE_VALGRIND_TESTS=ON -DPython3_EXECUTABLE=$(which python)" --type=debug
         cd build
