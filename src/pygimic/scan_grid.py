@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 import os, shutil, sys, numpy as np
-import copy, time
+import copy, re, time
 
 XYZ2NUM = {"X": 0, "Y": 1, "Z": 2}
 OUT_FILES = ("dia_scan.dat", "para_scan.dat", "total_scan.dat")
@@ -99,14 +99,24 @@ def trapz_avg(xs, ys):
     return acc / abs(xs[-1] - xs[0])
 
 
+# a number of the fixed-width output of the integration: neighbouring
+# fields run together when a value needs the full width (e.g. -123.456789)
+_NUMBER = re.compile(r"[-+]?\d+\.\d+")
+
+
+def _last_number(line):
+    """The last number of a line of the integration output (nA/T)."""
+    return float(_NUMBER.findall(line)[-1])
+
+
 def parse_currents(out_text):
     """Return dia, para, total currents + header lines."""
     lines = out_text.splitlines()
     for idx, ln in enumerate(lines):
         if "Induced current (au)" in ln:
-            dia   = float(lines[idx + 1].split()[4])
-            para  = float(lines[idx + 2].split()[4])
-            total = float(lines[idx + 4].split()[4])
+            dia   = _last_number(lines[idx + 1])
+            para  = _last_number(lines[idx + 2])
+            total = _last_number(lines[idx + 4])
             return dia, para, total, lines[:idx]
     sys.stderr.write("Failed to parse GIMIC output\n")
     sys.exit(1)
