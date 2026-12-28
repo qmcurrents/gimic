@@ -28,7 +28,7 @@ jobs:
 
     - name: Build
       run: |
-        ./setup
+        ./setup --cmake-options="-DPython3_EXECUTABLE=$(which python)"
         cd build
         make
         make install
