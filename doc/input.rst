@@ -198,6 +198,12 @@ mofile="aomix.in"
     for s to h functions, but only for calculations without point-group symmetry
     (``$symmetry c1``), because the ``mos`` file of a symmetric calculation holds
     symmetry-adapted functions.
+    In such a calculation every orbital carries the label ``a``. The irreps
+    needed for choosing the groups can be taken from a calculation of the same
+    molecule with symmetry: the orbitals are numbered by energy in both, so
+    the numbers carry over if the orbital energies of the two calculations
+    agree. Orbitals of a degenerate level must stay together in one group,
+    because without symmetry Turbomole returns an arbitrary mixture of them.
 
 groups=$groups
        pi=[17, 20-21] # Grouped density pi orbitals of benzene
