@@ -33,7 +33,7 @@ def main():
         print (float(a.element.number),'  ', 1, b)
         print(("%2s%2i%20.12f%20.12f%20.12f" % \
             (sym, 1, a.coord[0], a.coord[1], a.coord[2])))
-        for l in range(len(b.ctr_list)):
+        for l in sorted(b.ctr_list):
             for c in b.ctr_list[l]:
                 print((c), end=' '),
                 #print(c),
@@ -62,8 +62,9 @@ class AOBasis(object):
 
     def add(self, ctr):
         l=ctr.l
-        if self.lmax < l+1:
-            self.lmax=l+1
+        # a basis set can skip angular momenta (for example d followed by h)
+        while self.lmax < l+1:
+            self.lmax+=1
             self.nshells.append(0)
         if not l in self.ctr_list:
             self.ctr_list[l] = []

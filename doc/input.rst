@@ -191,7 +191,19 @@ cdens_calc=``on`` / ``off``
     When ``on``, a *cdens* run is launched inside each ``XDENSes/<group>/`` directory.
 
 mofile="aomix.in"
-    Path to the file containing MO coefficients in Cartesian AO basis produced by ``tm2aomix``.
+    Path to the file containing MO coefficients in Cartesian AO basis produced by ``tm2aomix``,
+    or to Turbomole's own ``mos`` file. GIMIC recognises a ``mos`` file by its first line
+    (``$scfmo``) and transforms the orbitals from Turbomole's spherical functions to the
+    Cartesian functions of **XDENS** itself, so that ``tm2aomix`` is not needed. This works
+    for s to h functions, but only for calculations without point-group symmetry
+    (``$symmetry c1``), because the ``mos`` file of a symmetric calculation holds
+    symmetry-adapted functions.
+    In such a calculation every orbital carries the label ``a``. The irreps
+    needed for choosing the groups can be taken from a calculation of the same
+    molecule with symmetry: the orbitals are numbered by energy in both, so
+    the numbers carry over if the orbital energies of the two calculations
+    agree. Orbitals of a degenerate level must stay together in one group,
+    because without symmetry Turbomole returns an arbitrary mixture of them.
 
 groups=$groups
        pi=[17, 20-21] # Grouped density pi orbitals of benzene
@@ -199,10 +211,11 @@ groups=$groups
        $end
 
 The decomposition is defined for closed-shell Hartree--Fock and Kohn--Sham
-densities with s, p, d, f and g basis functions. Turbomole's AOMix export does
+densities with s, p, d, f, g and h basis functions. Turbomole's AOMix export does
 not write functions beyond g (it reports an error and leaves no file), so
-basis sets with h functions cannot be used. The run stops with a message
-for ``openshell=true``, for basis functions beyond g, and when **XDENS** is not
+basis sets with h functions need the ``mos`` file as ``mofile``. The run stops
+with a message for ``openshell=true``, for basis functions beyond g in a file of
+``tm2aomix`` or beyond h in a ``mos`` file, and when **XDENS** is not
 the density of doubly occupied orbitals of the ``mofile`` (for example a
 correlated density, or files from two different calculations).
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from datetime import datetime
 import numpy as np
+import math
 import contextlib
 import warnings
 import shutil
@@ -26,6 +27,142 @@ DD_BANNER = (
 
 cart_nbf_per_l = {'s': 1, 'p': 3, 'd': 6, 'f': 10, 'g': 15, 'h': 21}
 l_label = {0: 's', 1: 'p', 2: 'd', 3: 'f', 4: 'g', 5: 'h'}
+
+
+# Cartesian components (powers of x, y, z) of a shell in the order of XDENS
+CART_COMPONENTS = {
+    0: ["000"],
+    1: ["100", "010", "001"],
+    2: ["200", "020", "002", "110", "101", "011"],
+    3: ["300", "030", "003", "210", "201", "120", "021", "102", "012", "111"],
+    4: ["400", "040", "004", "310", "301", "130", "031", "103", "013",
+        "220", "202", "022", "211", "121", "112"],
+    5: ["500", "050", "005", "410", "401", "140", "041", "104", "014",
+        "320", "302", "230", "032", "203", "023", "311", "131", "113",
+        "221", "212", "122"],
+}
+CART_COMPONENTS = {l: [tuple(int(ch) for ch in c) for c in comps]
+                   for l, comps in CART_COMPONENTS.items()}
+
+# Spherical functions of a shell in the order of Turbomole's mos file:
+# (m, 'c' for the cosine or 's' for the sine combination, sign relative to
+# the real solid harmonic). Determined by comparing mos files with the
+# Cartesian coefficients of tm2aomix (s to g) and with XDENS (h),
+# Turbomole 8.0.1.
+TM_SPHERICAL = {
+    0: [(0, 'c', 1)],
+    1: [(1, 'c', 1), (1, 's', 1), (0, 'c', 1)],
+    2: [(0, 'c', 1), (1, 'c', 1), (1, 's', 1), (2, 's', 1), (2, 'c', 1)],
+    3: [(0, 'c', 1), (1, 'c', 1), (1, 's', 1), (2, 's', 1), (2, 'c', 1),
+        (3, 'c', 1), (3, 's', -1)],
+    4: [(0, 'c', 1), (1, 'c', 1), (1, 's', 1), (2, 's', 1), (2, 'c', -1),
+        (3, 'c', 1), (3, 's', -1), (4, 's', 1), (4, 'c', 1)],
+    5: [(0, 'c', 1), (1, 'c', 1), (1, 's', 1), (2, 's', 1), (2, 'c', 1),
+        (3, 'c', 1), (3, 's', 1), (4, 's', 1), (4, 'c', 1), (5, 'c', 1), (5, 's', 1)],
+}
+
+
+def _double_factorial(n):
+    return 1 if n <= 0 else n * _double_factorial(n - 2)
+
+
+def _poly_mul(p, q):
+    """Product of two polynomials in x, y, z stored as {(a, b, c): coefficient}."""
+    r = {}
+    for (a, b, c), v in p.items():
+        for (d, e, f), w in q.items():
+            key = (a + d, b + e, c + f)
+            r[key] = r.get(key, 0) + v * w
+    return r
+
+
+def _poly_add(p, q, factor=1):
+    r = dict(p)
+    for key, v in q.items():
+        r[key] = r.get(key, 0) + factor * v
+    return r
+
+
+def solid_harmonic(l, m, part):
+    """
+    Real solid harmonic r^l Y_lm without normalisation, as a polynomial
+    {(a, b, c): coefficient} in x^a y^b z^c. part is 'c' for the cosine
+    (real) or 's' for the sine (imaginary) part of (x + iy)^m.
+    """
+    x, y, one = {(1, 0, 0): 1}, {(0, 1, 0): 1}, {(0, 0, 0): 1}
+    re_part, im_part = one, {}
+    for _ in range(m):
+        re_part, im_part = (_poly_add(_poly_mul(re_part, x), _poly_mul(im_part, y), -1),
+                            _poly_add(_poly_mul(re_part, y), _poly_mul(im_part, x)))
+    r2 = {(2, 0, 0): 1, (0, 2, 0): 1, (0, 0, 2): 1}
+    zpart, r2k = {}, one
+    for k in range((l - m) // 2 + 1):
+        coef = ((-1) ** k * math.comb(l, k) * math.comb(2 * l - 2 * k, l)
+                * math.factorial(l - 2 * k) // math.factorial(l - 2 * k - m))
+        zpart = _poly_add(zpart, _poly_mul(r2k, {(0, 0, l - 2 * k - m): 1}), coef)
+        r2k = _poly_mul(r2k, r2)
+    poly = _poly_mul(re_part if part == 'c' else im_part, zpart)
+    return {key: v for key, v in poly.items() if v != 0}
+
+
+def spherical_to_cartesian(l):
+    """
+    Turbomole's spherical functions of a shell with angular momentum l
+    (columns, order of the mos file) in the Cartesian functions of XDENS
+    (rows). All Cartesian functions of a shell carry the same normalisation
+    factor there, so that the overlap of x^a y^b z^c and x^d y^e z^f is
+    (a+d-1)!! (b+e-1)!! (c+f-1)!!, and the spherical functions are
+    normalised.
+    """
+    comps = CART_COMPONENTS[l]
+    metric = np.zeros((len(comps), len(comps)))
+    for i, p in enumerate(comps):
+        for j, q in enumerate(comps):
+            powers = [a + b for a, b in zip(p, q)]
+            if all(n % 2 == 0 for n in powers):
+                metric[i, j] = np.prod([_double_factorial(n - 1) for n in powers])
+    table = np.zeros((len(comps), 2 * l + 1))
+    for j, (m, part, sign) in enumerate(TM_SPHERICAL[l]):
+        for key, v in solid_harmonic(l, m, part).items():
+            table[comps.index(key), j] = v
+        table[:, j] *= sign / np.sqrt(table[:, j] @ metric @ table[:, j])
+    return table
+
+
+def read_mos(fname):
+    """
+    Reads a Turbomole mos file of a calculation without point-group symmetry.
+    Returns the irrep labels, the orbital energies and the coefficients in
+    spherical functions, one orbital per column.
+    """
+    with open(fname) as f:
+        lines = f.read().splitlines()
+    fmt = re.search(r'format\(\s*(\d+)[dDeE](\d+)\.\d+\s*\)', lines[0])
+    if not fmt:
+        raise ValueError("no format(...) in the first line")
+    width = int(fmt.group(2))
+    header = re.compile(r'^\s*\d+\s+(\S+)\s+eigenvalue=(\S+)\s+nsaos=(\d+)')
+    irreps, energies, nsaos, coeffs = [], [], [], []
+    for line in lines[1:]:
+        if line.startswith('#'):
+            continue
+        if line.startswith('$'):
+            break
+        m = header.match(line)
+        if m:
+            irreps.append(m.group(1))
+            energies.append(float(m.group(2).replace('D', 'E').replace('d', 'e')))
+            nsaos.append(int(m.group(3)))
+            coeffs.append([])
+        else:
+            line = line.rstrip()
+            coeffs[-1].extend(float(line[i:i + width].replace('D', 'E').replace('d', 'e'))
+                              for i in range(0, len(line), width))
+    if not coeffs:
+        raise ValueError("no orbitals found")
+    if any(len(c) != n for c, n in zip(coeffs, nsaos)):
+        raise ValueError("an orbital does not have nsaos coefficients")
+    return irreps, energies, np.array(coeffs).T
 
 
 def sort_shells_by_l(nshells_per_atom):
@@ -103,17 +240,77 @@ def read_MOL(fname):
 
 class Turbomole:
 
-    def __init__(self, workdir, aomix_fname='aomix.in', xdens_fname='XDENS'):
+    def __init__(self, workdir, aomix_fname='aomix.in', xdens_fname='XDENS', mol_fname='MOL'):
         self.workdir = workdir
         self.xdens_fname = xdens_fname
         self.aomix_fname = aomix_fname
+        self.mol_fname = mol_fname
         if self.aomix_fname is not None:
-            self.read_AOMix()
+            if self.is_mos_file():
+                self.read_mos()
+            else:
+                self.read_AOMix()
         norm = self.C.T @ self.S @ self.C
         if not (np.isclose(np.trace(norm), self.n_sao, atol=1e-8)):
             warnings.warn(f"Tr(C.T @ S @ C) = {np.trace(norm)} is not fulfilled with accuracy 1e-8 "
                           f"for matrices from {self.aomix_fname}")
         self.read_density()
+
+    def is_mos_file(self):
+        """True if the mofile is a Turbomole mos file and not a file of tm2aomix."""
+        try:
+            with open(self.aomix_fname) as f:
+                first = f.readline()
+        except FileNotFoundError:
+            sys.stderr.write(f"Missing file with MO coefficients: {self.aomix_fname}.\n")
+            sys.exit(1)
+        if first.startswith(('$uhfmo', '$natural')):
+            sys.stderr.write(f"DensityDecomposition: {self.aomix_fname} does not hold closed-shell "
+                             "SCF orbitals ($scfmo).\n")
+            sys.exit(1)
+        return first.startswith('$scfmo')
+
+    def read_mos(self):
+        """
+        Orbitals from Turbomole's mos file. The file has the coefficients in
+        spherical functions; they are transformed to the Cartesian functions
+        of XDENS with fixed tables, so that no overlap matrix is needed.
+        Sets C (same order of the Cartesian functions as read_AOMix gives)
+        and S such that C.T @ S is a left inverse of C, which is all the
+        decomposition uses S for.
+        """
+        try:
+            self.irrep_list, self.energy_list, c_sph = read_mos(self.aomix_fname)
+        except Exception as e:
+            sys.stderr.write(f"Failed to read {self.aomix_fname}: {e}.\n")
+            sys.exit(1)
+        atoms = read_MOL(self.mol_fname)
+        max_l = max(len(nshell) for nshell in atoms) - 1
+        if max_l > max(TM_SPHERICAL):
+            sys.stderr.write("DensityDecomposition: basis functions beyond h are not supported.\n")
+            sys.exit(1)
+        blocks = [spherical_to_cartesian(l)
+                  for nshell in atoms for l, n_contracted in enumerate(nshell)
+                  for _ in range(n_contracted)]
+        n_cao = sum(b.shape[0] for b in blocks)
+        n_sph = sum(b.shape[1] for b in blocks)
+        if set(self.irrep_list) != {'a'} or c_sph.shape[0] != n_sph:
+            sys.stderr.write(f"DensityDecomposition: the orbitals of {self.aomix_fname} are not "
+                             f"given in the {n_sph} spherical basis functions of {self.mol_fname}. "
+                             "A mos file can be used only if the calculation was done without "
+                             "point-group symmetry (c1); otherwise use the file of tm2aomix.\n")
+            sys.exit(1)
+        tmat = np.zeros((n_cao, n_sph))
+        row = col = 0
+        for b in blocks:
+            tmat[row:row + b.shape[0], col:col + b.shape[1]] = b
+            row += b.shape[0]
+            col += b.shape[1]
+        self.C = tmat @ c_sph
+        self.n_cao = n_cao
+        self.n_sao = self.C.shape[1]
+        left_inverse = np.linalg.pinv(c_sph) @ np.linalg.pinv(tmat)
+        self.S = left_inverse.T @ left_inverse
 
     def read_AOMix(self):
         mos = []
@@ -158,7 +355,9 @@ class Turbomole:
             unknown = sorted({m for m in mo_names if m[:1] not in "spdfg"})
             if unknown:
                 sys.stderr.write("DensityDecomposition: basis functions beyond g are not supported "
-                                 f"(labels in {self.aomix_fname}: {', '.join(unknown[:5])}).\n")
+                                 f"with a file of tm2aomix (labels in {self.aomix_fname}: "
+                                 f"{', '.join(unknown[:5])}). Use Turbomole's mos file of a "
+                                 "calculation without point-group symmetry instead.\n")
                 sys.exit(1)
 
             # R - renormalization matrix to connect C and S with densities from XDENS
@@ -493,7 +692,7 @@ def run(dd_sect, args, inkeys):
         sys.exit(1)
 
     # 2. Read Turbomole files
-    tm = Turbomole(workdir, aomix, xdens)
+    tm = Turbomole(workdir, aomix, xdens, mol)
     atom_list = read_MOL(mol)
 
     # 3. Form matrix to make reorder
